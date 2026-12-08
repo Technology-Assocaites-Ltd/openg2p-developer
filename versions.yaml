@@ -56,8 +56,8 @@ repos:
     extension_path: nsr-extension
 
   village_social_security_registry:
-    url: https://github.com/asierNebiyou/openg2p-registry-vsss-extensions.git
-    ref: feat/vsss-1.2-inverted-build
+    url: https://github.com/Technology-Assocaites-Ltd/openg2p-registry-refugee-extensions.git
+    ref: refugee
     path: village-social-security-registry
     extension_path: openg2p-registry-vsss-extension
 
