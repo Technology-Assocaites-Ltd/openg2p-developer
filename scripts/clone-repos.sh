@@ -108,7 +108,7 @@ clone_repo_key() {
       clone_repo "National Social Registry" "https://gitlab.com/openg2p/registry/national-social-registry.git" "$NSR_REF" "national-social-registry"
       ;;
     village_social_security_registry)
-      clone_repo "Village Social Security System" "https://github.com/asierNebiyou/openg2p-registry-vsss-extensions.git" "$VSSS_REF" "village-social-security-registry"
+      clone_repo "Village Social Security System" "https://github.com/Technology-Assocaites-Ltd/openg2p-registry-refugee-extensions.git" "$VSSS_REF" "village-social-security-registry"
       ;;
     g2p_bridge)
       clone_repo "G2P Bridge" "https://github.com/OpenG2P/g2p-bridge.git" "$G2P_BRIDGE_REF" "g2p-bridge"
