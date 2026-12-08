@@ -44,6 +44,8 @@ install_into_venv() {
     # shellcheck disable=SC1091
     source venv/bin/activate
     pip install "$FASTAPI_COMMON" "$CORE_DIR" "$IAM_CORE_DIR" "$EXTENSION_DIR" greenlet openg2p-fastapi-auth
+    # fastapi-common's develop pin can pull SQLAlchemy 2.0.20, which crashes on Python 3.13.
+    pip install 'SQLAlchemy>=2.0.41,<2.1'
   )
 }
 
@@ -55,6 +57,7 @@ install_into_venv "$CELERY_DIR"
   # shellcheck disable=SC1091
   source venv/bin/activate
   pip install "$FASTAPI_COMMON" "$CORE_DIR" "$IAM_CORE_DIR" "$EXTENSION_DIR" greenlet openg2p-fastapi-auth
+  pip install 'SQLAlchemy>=2.0.41,<2.1'
 )
 
 echo "Installed registry core, IAM core, and ${VARIANT} extension into API, Celery worker, and Celery beat venvs."
