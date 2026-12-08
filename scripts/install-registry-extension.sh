@@ -33,13 +33,17 @@ for dep_dir in "$CORE_DIR" "$IAM_CORE_DIR" "$EXTENSION_DIR"; do
   fi
 done
 
+# CryptoFactory lives at openg2p_fastapi_common.crypto on develop; PyPI tags
+# (e.g. 1.1.6) still only have utils.crypto. Registry core imports the new path.
+FASTAPI_COMMON='git+https://github.com/openg2p/openg2p-fastapi-common@develop#subdirectory=openg2p-fastapi-common'
+
 install_into_venv() {
   local project_dir="$1"
   (
     cd "$project_dir"
     # shellcheck disable=SC1091
     source venv/bin/activate
-    pip install "$CORE_DIR" "$IAM_CORE_DIR" "$EXTENSION_DIR" greenlet openg2p-fastapi-auth
+    pip install "$FASTAPI_COMMON" "$CORE_DIR" "$IAM_CORE_DIR" "$EXTENSION_DIR" greenlet openg2p-fastapi-auth
   )
 }
 
@@ -50,7 +54,7 @@ install_into_venv "$CELERY_DIR"
   cd "$CELERY_BEAT_DIR"
   # shellcheck disable=SC1091
   source venv/bin/activate
-  pip install "$CORE_DIR" "$IAM_CORE_DIR" "$EXTENSION_DIR" greenlet openg2p-fastapi-auth
+  pip install "$FASTAPI_COMMON" "$CORE_DIR" "$IAM_CORE_DIR" "$EXTENSION_DIR" greenlet openg2p-fastapi-auth
 )
 
 echo "Installed registry core, IAM core, and ${VARIANT} extension into API, Celery worker, and Celery beat venvs."
