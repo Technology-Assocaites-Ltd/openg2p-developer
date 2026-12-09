@@ -104,6 +104,27 @@ run_service() {
   fi
   dir="$(cd "$dir" && pwd)"
 
+  # The generated launcher does `cd "$dir" && source "$env_file"`. A relative
+  # env path (".env", "generated/foo.env") would then be looked up under the
+  # service dir, which breaks on every machine. Resolve against the caller's
+  # cwd once, store an absolute path, and refuse to start if it is missing.
+  if [[ -z "$env_file" ]]; then
+    echo "Skipping ${name}: env file path is empty" >&2
+    return 0
+  fi
+  if [[ "$env_file" != /* ]]; then
+    local env_dir
+    env_dir="$(cd "$(dirname "$env_file")" && pwd)" || {
+      echo "Skipping ${name}: cannot resolve env file directory (${env_file})" >&2
+      return 0
+    }
+    env_file="${env_dir}/$(basename "$env_file")"
+  fi
+  if [[ ! -f "$env_file" ]]; then
+    echo "Skipping ${name}: env file not found (${env_file})" >&2
+    return 0
+  fi
+
   local venv_python=""
   if [[ -x "${dir}/venv/bin/python" ]]; then
     venv_python="${dir}/venv/bin/python"
