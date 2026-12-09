@@ -73,6 +73,9 @@ if [[ -d "$BRIDGE_MODELS_DIR" ]]; then
     # shellcheck disable=SC1091
     source venv/bin/activate
     pip install -e "$BRIDGE_MODELS_DIR"
+    # Bridge models pull fastapi-common's SQLAlchemy==2.0.20 pin; restore a
+    # 3.13-safe release before any further imports from this venv.
+    pip install 'SQLAlchemy>=2.0.41,<2.1'
   )
 fi
 
