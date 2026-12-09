@@ -167,6 +167,24 @@ run_service() {
   local launcher="${RUN_SERVICE_STATE_DIR}/${name}.sh"
   local -a cmd=("$@")
 
+  # Launcher cds into $dir before exec. Any relative filesystem path in the
+  # command (odoo-bin, conf files, scripts) would then be resolved under $dir
+  # and break on every other checkout. Absolutize args that already exist as
+  # files/dirs relative to the caller's cwd.
+  local i resolved
+  for i in "${!cmd[@]}"; do
+    local arg="${cmd[$i]}"
+    [[ -n "$arg" ]] || continue
+    # Skip flags and bare words (python, celery, -c, worker, ...).
+    [[ "$arg" == -* ]] && continue
+    [[ "$arg" != */* && "$arg" != .* ]] && continue
+    if [[ -e "$arg" ]]; then
+      if resolved="$(run_service_abspath "$arg")"; then
+        cmd[$i]="$resolved"
+      fi
+    fi
+  done
+
   echo "Starting ${name} from ${dir} ..."
   {
     printf '#!/usr/bin/env bash\nset -euo pipefail\ncd %q\nset -a\nsource %q\nset +a\n' "$dir" "$env_file"

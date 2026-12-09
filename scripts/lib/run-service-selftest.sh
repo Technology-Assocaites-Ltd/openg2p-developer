@@ -81,6 +81,29 @@ else
   echo "OK   launcher does not source relative .env"
 fi
 
+# Relative command path args must be absolutized (launcher cds into $dir).
+# Use the selftest script path itself as a stand-in binary arg.
+rel_script="scripts/lib/run-service-selftest.sh"
+(
+  cd "${ROOT}"
+  RUN_SERVICE_STATE_DIR="${tmpdir}/run2"
+  RUN_SERVICE_NO_VENV=1
+  mkdir -p "${tmpdir}/svc2" "${RUN_SERVICE_STATE_DIR}"
+  run_service "selftest-cmdpath" "${tmpdir}/svc2" "${ROOT}/.env" /bin/echo "${rel_script}"
+  launcher2="${RUN_SERVICE_STATE_DIR}/selftest-cmdpath.sh"
+  if grep -Fq "${ROOT}/${rel_script}" "$launcher2"; then
+    echo "OK   relative command path absolutized in launcher"
+  else
+    echo "FAIL relative command path not absolutized:" >&2
+    cat "$launcher2" >&2
+    exit 1
+  fi
+  if grep -E "echo ['\"]?${rel_script}" "$launcher2"; then
+    echo "FAIL launcher still has relative command path" >&2
+    exit 1
+  fi
+)
+
 # pbms_odoo_load_env must work from a foreign cwd.
 (
   cd /tmp
