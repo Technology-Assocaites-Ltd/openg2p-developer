@@ -13,6 +13,7 @@ Set `EXT` every time (short token or full slug):
 | `vsss` | Village Social Security Registry |
 | `farmer` | Farmer Registry |
 | `nsr` | National Social Registry |
+| *your token* | any product with `.openg2p-extension.yaml` (see **Another extension** below) |
 
 Examples below use `vsss`. Swap the token for another extension.
 
@@ -228,6 +229,93 @@ tail -f generated/run/pbms-odoo.log
 ```
 
 Pids and launchers live next to the logs under `generated/run/`.
+
+---
+
+## Another extension (not VSSS)
+
+Two cases.
+
+### A. Built-in: Farmer or NSR
+
+Same scripts. Change `EXT` only. Ports and DBs are different per variant.
+
+```bash
+cd openg2p-developer
+
+# stop whatever you had running for another EXT (PBMS/connector/ODK)
+make ext-down
+
+EXT=farmer make ext-up
+# or
+EXT=nsr make ext-up
+```
+
+| `EXT=` | Staff UI (typical) | Partner ping | Notes |
+|---|---|---|---|
+| `farmer` | :3001 | farmer partner port from env/manifest | PBMS register default `farmer` |
+| `nsr` | :3002 | :8012 | PBMS register default `household` |
+| `vsss` | :3020 | :8022 | PBMS register default `household` |
+
+Do **not** run two `ext-connector-up` / two `ext-pbms-up` on the same default ports at once without changing ports in the manifests. One connector UI (:5173) and one Odoo (:8069) at a time unless you reconfigure.
+
+### B. Brand-new custom extension
+
+1. Scaffold the product repo + manifest into the workspace:
+
+```bash
+cd openg2p-developer
+make extension-package NAME=my-registry
+# optional: REPO_URL=https://github.com/you/my-registry.git SETUP=1
+```
+
+That creates something like `openg2p-workspace/my-registry/` with
+`.openg2p-extension.yaml` (token, ports, DBs, `pbms_register`, …).
+
+2. Edit the manifest if you need different ports / register / country pack
+   (values you omit fall back to script defaults):
+
+```yaml
+# example fields — your scaffold fills real ones
+variant_token: myreg
+registry_db: myreg_registry_db
+staff_api_port: 8025
+partner_api_port: 8026
+ui_port: 3025
+pbms_register: household
+odk_form_id: myreg_registration_v1
+connector_port: 8070
+```
+
+3. Implement the extension package (registers, metadata SQL, templates) — see
+   [adding-a-register-or-field.md](adding-a-register-or-field.md) Part A.
+
+4. One-time setup (if you did not pass `SETUP=1`):
+
+```bash
+NAME=my-registry make extension-setup
+# or migrate/seed only:
+NAME=my-registry make extension-migrate
+NAME=my-registry make extension-seed
+```
+
+5. Run like VSSS, using the **token** (or slug):
+
+```bash
+EXT=myreg make ext-registry-up
+EXT=myreg make ext-connector-up
+EXT=myreg make ext-pbms-up
+# or all:
+EXT=myreg make ext-up
+EXT=myreg make ext-verify
+```
+
+`scripts/lib/ext-stack.sh` resolves `EXT` from built-ins **or** any
+`.openg2p-extension.yaml` under the workspace. Unknown `EXT` → bootstrap with
+`make extension-package NAME=…`.
+
+More detail: [extension-stack-setup.md](extension-stack-setup.md) → **A new
+extension**.
 
 ---
 
