@@ -1,249 +1,524 @@
-# Adding a register or a field
+# Registers, attributes, validation, connector pipelines, and PBMS lists
 
-Two halves that must be done together: the **registry (SR)** half, in this
-repo, and the **PBMS** half, in `pbms-connectors`. A register that exists only
-in the SR is invisible to PBMS; one that exists only in PBMS has nothing to
-read.
-
-Paths below are relative to
-`openg2p-registry-vsss-extension/src/openg2p_registry_vsss_extension/`.
-
-After any change:
+This guide assumes a running local VSSS stack. How to start the **whole** stack
+or **each** piece: [extension-stack-runbook.md](extension-stack-runbook.md).
 
 ```bash
-EXT=vsss make ext-verify
+EXT=vsss make ext-up
+# or piece by piece:
+EXT=vsss make ext-registry-up
+EXT=vsss make ext-connector-up
+EXT=vsss make ext-pbms-up
 ```
+
+## Hard rule — what is code vs what is UI
+
+| Job | Where it really lives | Staff Portal / Connector UI? |
+|---|---|---|
+| **New register** (new mnemonic + table) | Extension: ORM model, Alembic migration, `meta_data/register-metadata/*.sql` | **No.** `Configuration → Registers → Add Register` only inserts a definition shell. It does **not** create `g2p_register_*` tables, intake tables, domain services, or PBMS adapters. |
+| **New stored attribute** (new column) | Extension: ORM column + migration + `g2p_register_schemas.sql` (+ section UI SQL) | **No** for storage. Section Builder only binds widgets to paths that already exist on the model. |
+| Layout, labels, widget order, required flags on **existing** fields | Staff Portal Section Builder / schema tabs | Yes — after the column exists in code/metadata |
+| Filter / search / dedup JSON schemas | Staff Portal (or seed SQL) | Yes |
+| Inbound data model, key paths, semantic patterns, `.j2` | Extension metadata + templates (Staff Portal can also edit ingest config) | Both |
+| Connector pipeline | Connector admin UI :5173 (or `make ext-odk-pipeline`) | Yes |
+| PBMS program + eligibility + list | Odoo PBMS | Yes — but **Base Registry** must already be wired in code |
+
+VSSS already seeds **household** and **individual**. Day-to-day work is usually: tweak UI on those, wire a connector pipeline, then use them from PBMS. Adding a **third** register type is always Part A (code).
+
+Three products:
+
+| Product | Where | URL |
+|---|---|---|
+| **Social Registry (SR)** | Staff Portal | http://127.0.0.1:3020 → **Configuration** |
+| **Connector** | Vite admin SPA | http://127.0.0.1:5173 → **Integration Pipelines** |
+| **PBMS** | Odoo | http://127.0.0.1:8069 → **PBMS** |
+
+Partner API (no separate UI):  
+`POST http://127.0.0.1:8022/partner/ingest_data?data_model=VSSS_ODK_V1`
+
+Order of work:
+
+1. **New** register / **new** stored column → Part A (extension code + SQL)
+2. Optional UI polish on that register → Part B
+3. Inbound + connector pipeline → Part C
+4. PBMS program + list → Part D
 
 ---
 
-# Part 1 — The registry (SR)
+# Part A — Add a new register or stored attribute (extension code)
 
-## Adding a field to an existing register
+Paths below are relative to the VSSS extension package:
 
-Five places. Miss any one and the field exists but never reaches a user.
+`village-social-security-registry/openg2p-registry-vsss-extension/src/openg2p_registry_vsss_extension/`
 
-### 1. The ORM model
+Pick the mnemonic once (e.g. `household`, `individual`, `farmers`). The same
+string must appear in SR metadata, connector **Target Register**, and PBMS
+`G2PRegistryType` / **Base Registry**.
 
-`register_domain/models/<register>.py` — add the column. For a coded field add
-its enum to `register_domain/models/enums.py` first and store the enum member,
-not the label.
+## A1. New register (full checklist)
 
-```python
-water_distance_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
-```
+### 1. ORM model + migration
 
-A child table (an ODK repeat, e.g. `individual_disability.py`) is its own model
-with its own register id, referenced from the parent's section as a list
-section.
-
-### 2. The migration
-
-The platform runs Alembic from the extension. Generate and review:
+1. Add `register_domain/models/<register>.py` inheriting the platform register
+   base (gets `internal_record_id`, `functional_record_id`, `record_status`,
+   geo/audit columns, …).
+2. Register it in `register_domain/models/__init__.py`.
+3. Tables are named like `g2p_register_<plural>`, plus matching intake and
+   history tables (copy `household.py` / `individual.py`).
+4. Generate and apply Alembic:
 
 ```bash
 EXT=vsss make ext-registry-up
-```
-
-```bash
 EXT=vsss make vsss-registry-migrate
 ```
 
 Never hand-edit a migration that has already been applied anywhere.
 
-### 3. `g2p_register_schemas.sql`
+### 2. Seed metadata SQL (`meta_data/register-metadata/`)
 
-`meta_data/register-metadata/g2p_register_schemas.sql` — the field's type,
-label, validation and whether it is required. This is what the staff portal and
-the API use to validate; the ORM column alone is not enough.
+| File | What you add |
+|---|---|
+| `g2p_register_definitions.sql` | New row: `register_id` (UUID you choose), `register_mnemonic`, labels, id-generation flags |
+| `g2p_register_schemas.sql` | Field types, labels, validation, required — staff portal + API use this; ORM alone is not enough |
+| `g2p_register_sections.sql` | At least one **subject** section (`is_list = false`, `section_register_id` = this register). Inbound rejects records without one. `section_ui_schema` holds widget layout |
+| `g2p_register_ui_tabs.sql` + `g2p_register_ui_tab_sections.sql` | Record view tabs |
+| `g2p_intake_form_definitions.sql` + intake UI tab SQL | Intake form bound to this `register_id` |
+| AWE policy SQL under `meta_data/awe-integration/` | Without a policy, change requests never approve |
 
-### 4. The section
+### 3. Domain behaviour
 
-`meta_data/register-metadata/g2p_register_sections.sql` — a field belongs to a
-section, and the section's `section_ui_schema` decides the widget and its order.
-Find the section by `section_mnemonic` and add the field to its UI schema.
+- `register_domain/services/` for register-specific behaviour
+- `register_domain/id_generator/` if it needs its own functional id format
+- Enricher under `ingestion_pipeline/enricher_services/` if inbound (semantic
+  pattern `raw_payload_enricher_class` is NOT NULL)
 
-Sections are per register. To see what exists:
+### 4. Re-apply metadata and verify
+
+Reseed / run the SQL tree, restart registry APIs if needed, then:
 
 ```bash
-psql "postgresql://postgres:postgres@localhost:5434/vsss_registry_db" -tAc "SELECT rd.register_mnemonic, s.section_mnemonic, s.is_list FROM g2p_register_sections s JOIN g2p_register_definitions rd ON rd.register_id = s.register_id ORDER BY 1, 2"
+EXT=vsss make ext-verify
 ```
 
-### 5. The intake form, if staff or partners should capture it
+You should see the new mnemonic under Staff Portal → **Configuration →
+Registers**, and the physical table in Postgres.
 
-A field is only on an intake form if its section is attached to one of that
-form's tabs, via `g2p_intake_form_ui_tabs.sql` and
-`g2p_intake_form_ui_tab_sections.sql`. The register's own view uses
-`g2p_register_ui_tabs.sql` / `g2p_register_ui_tab_sections.sql` — the two are
-separate, so a field can be visible on the record and absent from intake.
+### 5. PBMS half (same mnemonic) — required if PBMS will use it
 
-### 6. Inbound templates, if the field arrives from outside
+Do all of these; CI checks the first four agree:
 
-Every `templates/*_odk_*.json.j2` that feeds the register needs the field added,
-with its enum map if it is coded. See
-`docs/../../openg2p-developer/docs/extension-stack-setup.md`,
-section "The registry side of an inbound pipeline", for the template contract.
+1. `G2PRegistryType` in  
+   `pbms-connectors/extensions/registry-adapters/.../models/enum.py`  
+   **and**  
+   `pbms-connectors/odoo/g2p_registry_type_addon/models/registry_type.py`
+2. `computations/<register>.py` + `_summary.py` + `registers.py` pair
+3. Helm `values.yaml` + `questions.own.yaml` register blocks (deployed envs)
+4. Odoo model under `pbms-connectors/odoo/g2p_registry_addon`
+5. Locally:
 
-Test a template without a running stack:
+```bash
+PBMS_REGISTER=<mnemonic> EXT=vsss make ext-pbms-up
+```
+
+That writes `REGISTRY_ADAPTERS_<REGISTER>_CONNECTOR` and
+`REGISTRY_ADAPTERS_<REGISTER>_CONNECTION_STRING` into `generated/pbms/*`.
+
+Then continue with Part D (Odoo program).
+
+## A2. New stored attribute on an existing register
+
+Same idea — code first, UI second.
+
+1. Add the column on `register_domain/models/<register>.py` (and enum in
+   `enums.py` if coded — store the enum member, not the label).
+2. Alembic migration.
+3. `g2p_register_schemas.sql` — type, label, validation, required.
+4. `g2p_register_sections.sql` — put the field in the right section’s
+   `section_ui_schema` (or add it later in Section Builder once the column
+   exists).
+5. If intake should capture it: intake tab/section SQL (or Staff Portal intake
+   config).
+6. If ODK / connector should fill it: update the `.j2` template (Part C).
+7. If PBMS eligibility should filter on it: add the field on the PBMS registry
+   Odoo model + adapter computation payload (Part A1 step 5 style).
+
+After migrate + SQL:
+
+```bash
+EXT=vsss make ext-verify
+```
+
+Then optional UI polish in Part B.
+
+## A3. What Staff Portal “Add Register” actually does
+
+**Configuration → Registers → Add Register** creates:
+
+- one `g2p_register_definitions` row
+- empty filter / search / dedup schema slots
+
+It does **not** create tables, ORM classes, intake forms, AWE policy, inbound
+templates, or PBMS wiring. Do not treat it as the way to introduce a product
+register. Use Part A1.
+
+---
+
+# Part B — Staff UI on an existing register (layout and validation display)
+
+Open: **http://127.0.0.1:3020** → **Configuration → Registers** → open a
+register that already exists from seed/code (e.g. household).
+
+Use this after Part A when columns and sections already exist.
+
+## B1. Arrange attributes (Section Builder)
+
+1. Open the register → **Sections** tab.
+2. Open a section → **Section Builder**.
+3. Add/reorder widgets, set labels, bind each widget to an **existing** data
+   path on the register model.
+4. **Save**.
+
+Attach sections to tabs:
+
+5. **Tabs** → add/open a tab → **Add section** → pick the section → save.
+
+Intake is separate: **Configuration → Intake Forms**. A field can appear on the
+register view and still be missing from intake if you never attach its section
+there.
+
+## B2. Validation
+
+### Field / form validation
+
+In **Section Builder**, on each widget: required, type constraints, coded
+options. This is what forms enforce at capture time. Deep / schema-level rules
+also live in `g2p_register_schemas.sql` (Part A2).
+
+### Filter / search / deduplication schemas
+
+On the register page tabs **Filter schema**, **Search schema**,
+**Deduplication schema**: edit JSON → **Save Schema**.
+
+### AWE policy
+
+**Configuration → AWE Policy Config** — required so change requests for that
+register can approve. New registers must get a policy in seed SQL or here.
+
+## B3. Quick check
+
+```bash
+EXT=vsss make ext-verify
+```
+
+Or open **Register →** mnemonic in the staff UI and confirm fields render.
+
+---
+
+# Part C — Connector pipeline (ODK → Partner API → SR)
+
+A pipeline is one row in the **connector** DB: source (ODK, …), auth, **data
+model**, **sender**, **target register**.
+
+For the sample ODK path the connector does **not** own field mapping. It
+forwards the submission. The SR **Jinja `.j2`** maps into section payloads.
+
+```text
+ODK Central (or mock :8071)
+        │
+        ▼
+Connector API :8070  +  Admin UI :5173
+        │  POST /partner/ingest_data?data_model=VSSS_ODK_V1
+        ▼
+SR Partner API :8022
+        │  data model → key paths → semantic pattern → .j2
+        ▼
+Intake submission in SR  (approve later → register row)
+```
+
+Create / fix **SR inbound metadata before** the pipeline, or every run lands in
+the Dead Letter Queue (`DATA_MODEL_NOT_FOUND`, `Template not found`).
+
+## C1. Prerequisites in SR
+
+| Piece | Where | Notes |
+|---|---|---|
+| Register + subject section | Part A (code) / seed | Must already exist |
+| Intake form | seed / Configuration → Intake Forms | Semantic pattern points here |
+| Data model | Configuration → Data Models | Mnemonic **UPPER CASE** only |
+| Key paths | Configuration → Ingest Configurations → Key Paths | Envelope paths under `$.body` |
+| Semantic pattern | … → Semantic Patterns | Register + intake + business payload path |
+| Templates row + `.j2` | … → Templates + extension `templates/` | One row per `(data_model, register)` |
+
+VSSS ships working sample `VSSS_ODK_V1` (individual + household). Prefer that
+before inventing a new model.
+
+## C2. Data Model
+
+1. **Configuration → Data Models** → add (or use seeded `VSSS_ODK_V1`).
+2. **Mnemonic** UPPER CASE (`VSSS_ODK_V1`). Connector upper-cases the query
+   param; registry compares exactly.
+3. **Response template** must be set (e.g. `vsss_ingest_response.json.j2`).
+   Empty response template → ingest can succeed then HTTP 500 on the reply →
+   connector retries forever.
+
+## C3. Key Paths
+
+**Configuration → Ingest Configurations → Key Paths** for that data model.
+Partner API wraps the request as `{"headers":…,"body":<JSON>}`, so paths start
+at `$.body`.
+
+| Field | Value for G2P envelope |
+|---|---|
+| Message id | `$.body.header.message_id` |
+| Sender | `$.body.header.sender_id` |
+| Signature | `$.body.header.signature` |
+| Signature payload | `$.body.message` |
+| Is list | false |
+
+Sender / signature / signature payload must be non-empty. Connector sends
+`"signature": "stub-sig"`.
+
+Locally a synthetic partner is enough. Deployed stacks need a real partner row.
+
+## C4. Semantic Patterns
+
+**Configuration → Ingest Configurations → Semantic Patterns** → **Add New
+Semantic Pattern**:
+
+| Field | Example |
+|---|---|
+| Register | Individual |
+| Pattern for register | `$.body.message.payload.registration_type=>^individual$` |
+| Intake form | that register’s intake form |
+| Pattern for intake form | same discriminator |
+| Key path for business payload | `$.body.message.payload` |
+| Raw payload enricher class | `G2PSpdciIndividualCreateEnricherService` (required) |
+
+One form → many registers: one pattern per register on a shared discriminator.
+
+## C5. Jinja `.j2` + Templates row
+
+### Template file
+
+e.g. `templates/vsss_odk_individual.json.j2`
+
+- `render(expanded=<business payload>)` then `json.loads`
+- Top-level keys = **section mnemonics** on that intake form
+- Every section value is a **list** (even non-list sections)
+- Subject section: one object, `is_list = false`
+- Map ODK option names → exact enum members
+- Geo: slugged master-data ids + usually `geo_code_hierarchy_json`
+
+Dry-run:
 
 ```bash
 python3 -c "
 import json
 from jinja2 import Environment
-tpl = Environment().from_string(open('src/openg2p_registry_vsss_extension/templates/vsss_odk_individual.json.j2').read())
-sub = json.load(open('../openg2p-developer/generated/odk/vsss_registration_v1.json'))['submissions'][0]
+tpl = Environment().from_string(open('path/to/your.json.j2').read())
+sub = json.load(open('openg2p-developer/generated/odk/vsss_registration_v1.json'))['submissions'][0]
 print(json.dumps(json.loads(tpl.render(expanded=sub)), indent=2))
 "
 ```
 
-A plain `Environment()` with lenient `Undefined` and `json.loads` on the output
-is exactly what the registry does, so a template that passes this will not fail
-at runtime for syntax or shape reasons.
+### Bind in SR
 
-### 7. Scores, if the field feeds one
+1. Upload `.j2` to MinIO bucket `templates` (seed: `LOAD_TEMPLATES=true`; object
+   key = filename).
+2. Document row in `g2p_registry_documents`.
+3. **Configuration → Ingest Configurations → Templates**:
 
-`meta_data/register-metadata/g2p_register_score_definitions.sql` and
-`score_compute/`.
+| Field | Rule |
+|---|---|
+| Data model | UPPER_CASE model |
+| Register | one register the pattern can select |
+| Template document | that `.j2` |
+| JSON-LD expansion | **False** for ODK |
 
----
+Exactly **one** template row per `(data_model_id, register_id)`. Individual +
+household ⇒ two rows, two `.j2` files.
 
-## Adding a whole register
+Seed SQL alternative:
+`meta_data/registry-inbound-message-rules/` + `templates/*.json.j2`.  
+More traps: `docs/extension-stack-setup.md` → **The registry side of an inbound
+pipeline**.
 
-Do the above for every field, plus:
+## C6. Create the pipeline (Connector UI)
 
-### 1. `g2p_register_definitions.sql`
+1. Open **http://127.0.0.1:5173/** (not `:8070` — API `/` is 404).
+2. **Integration Pipelines** → create.
 
-A new row: `register_id` (a UUID you choose), `register_mnemonic`, labels, and
-the id-generation settings. The mnemonic is what partners send as
-`register_mnemonic` and what `G2PRegistryType` must mirror on the PBMS side —
-pick it once and keep both in step.
+### Identity
 
-### 2. The ORM model and migration
+| Field | Example |
+|---|---|
+| **Name** | `VSSS ODK sample` |
+| **Platform** | `odk` |
+| **Transport Type** | `odk_central` (poll) |
+| **Data Model Mnemonic** | `VSSS_ODK_V1` |
+| **Enabled** | on |
 
-`register_domain/models/<register>.py`, inheriting the platform base so the
-record gets `internal_record_id`, `functional_record_id`, `record_status`,
-`search_text`, the geo columns and the audit columns. Register it in
-`register_domain/models/__init__.py`.
+### Registry Delivery
 
-### 3. Sections
+| Field | Example |
+|---|---|
+| **Sender (Partner Mnemonic)** | `VSSS_ODK` → envelope `header.sender_id` |
+| **Target Register** | `Individual` / `Household` (patterns can override per record) |
 
-At least one section whose `section_register_id` equals the new register's id —
-the *subject* section, which must have `is_list = false`. Inbound records are
-rejected without one.
+### Source Configuration
 
-### 4. Register view and intake form
+| Field | Example |
+|---|---|
+| **Cursor field** | `__system/submissionDate` |
+| **Cursor mode** | `timestamp` |
+| **Additional source config (JSON)** | below |
 
-`g2p_register_ui_tabs.sql` + `g2p_register_ui_tab_sections.sql` for the record
-view; `g2p_intake_form_definitions.sql` + `g2p_intake_form_ui_tabs.sql` +
-`g2p_intake_form_ui_tab_sections.sql` for the intake form. An intake form row
-also needs `register_id` pointing at the new register.
-
-### 5. Domain service and id generator
-
-`register_domain/services/` for the register's behaviour, and an entry in
-`register_domain/id_generator/` if it needs its own functional id format.
-
-### 6. AWE policy
-
-`meta_data/awe-integration/g2p_registry_awe_policy_configurations.sql` — without
-a policy, change requests for the new register have no approval route and sit
-unapproved forever.
-
-### 7. Inbound and outbound
-
-If records arrive from a partner or connector, add a semantic pattern and an
-incoming template for the new register (one `incoming_templates` row per
-`(data_model_id, register_id)` pair — the lookup is `scalar_one_or_none`). If
-records are published outward, add an `outgoing_templates.sql` row.
-
-### 8. Enricher services
-
-`ingestion_pipeline/enricher_services/` — `raw_payload_enricher_class` is
-`NOT NULL` on a semantic pattern. A `G2PSpdci<Register>CreateEnricherService`
-pass-through is enough unless the payload needs server-side enrichment.
-
----
-
-# Part 2 — PBMS
-
-In `pbms-connectors`. All five steps, or `test/test_register_config.py` fails
-CI (it checks steps 1–4 agree).
-
-### 1. The enum, in two files
-
-- `extensions/registry-adapters/.../models/enum.py` → `G2PRegistryType`
-- `odoo/g2p_registry_type_addon/models/registry_type.py`
-
-The value must match the SR's `register_mnemonic`.
-
-### 2. The computation classes
-
-`computations/<register>.py`, two small classes:
-
-- on `RegistryDB` — set `model` and `payload`
-- on `RegistryDCI` — set `payload`, `reg_type`, `reg_record_type`,
-  `match_field`, `fields`, `flat()`
-
-Copy `computations/farmer.py`. Then add its summaries mixin in
-`computations/_summary.py` and the `(DB, DCI)` pair in `registers.py`.
-
-### 3. Helm values
-
-`helm/openg2p-pbms/values.yaml` — `global.registers.<register>` plus its two
-`REGISTRY_ADAPTERS_*` lines.
-
-### 4. Helm questions
-
-`helm/openg2p-pbms/questions.own.yaml` — copy an existing register block.
-
-### 5. The Odoo model
-
-`odoo/g2p_registry_addon` — the model PBMS staff see.
-
-### Locally
-
-The two `REGISTRY_ADAPTERS_*` settings are generated, not hand-written. Set the
-register and re-run:
-
-```bash
-PBMS_REGISTER=<register> EXT=vsss make ext-pbms-up
+```json
+{
+  "base_url": "http://127.0.0.1:8071",
+  "project_id": 1,
+  "form_id": "vsss_registration_v1",
+  "poll_interval_seconds": 60,
+  "strict_incremental": false,
+  "full_scan_on_incremental_unsupported": true,
+  "resolve_nav_links": true
+}
 ```
 
-That writes `REGISTRY_ADAPTERS_<REGISTER>_CONNECTOR` and
-`REGISTRY_ADAPTERS_<REGISTER>_CONNECTION_STRING` into all three files under
-`generated/pbms/`, asserts they are non-empty, and installs the Odoo modules.
-`ext-verify` then parses the DSN with the adapter's own `RegistryConnection.parse`
-and runs a query through it, so a wrong DSN fails loudly instead of showing an
-empty beneficiary list.
+Mock: `EXT=vsss make ext-odk-mock-up`. Real ODK: change `base_url` + credentials
+only.
+
+### Authentication
+
+| Field | Example |
+|---|---|
+| **Auth Type** | `odk_session` |
+| **Auth Secrets (JSON)** | `{"email":"odk-mock@example.test","password":"odk-mock-password"}` |
+
+### Mapping
+
+**Mapper Expression** → leave **blank** (passthrough). Mapping lives in the
+`.j2`.
+
+3. **Create Pipeline**.
+
+Script equivalent: `EXT=vsss make ext-odk-pipeline`.
+
+## C7. Run and watch
+
+1. Pipeline → **Poll now**.
+2. **Runs** tab / http://127.0.0.1:8070/runs.
+3. Failures → **Dead Letter Queue** / `/dlq` (Replay after fix).
+
+```bash
+EXT=vsss make ext-verify
+```
+
+Pass: run SUCCESS + intake submission counts under `ODK -> SR`. Approving into
+the register is a separate AWE step.
+
+Partner call:  
+`POST http://127.0.0.1:8022/partner/ingest_data?data_model=VSSS_ODK_V1`  
+(`CONNECTOR_PARTNER_INGEST_BASE_URL` from `ext-connector-up`).
+
+---
+
+# Part D — PBMS: program, eligibility, generate list
+
+Open: **http://127.0.0.1:8069** → **PBMS**.
+
+PBMS only sees registers wired in Part A1 step 5. Eligibility **Domain** fields
+are adapter/Odoo columns (e.g. household `size_total`, `record_status`), not
+free-text Section Builder labels.
+
+## D1. Prerequisites
+
+Installed: `g2p_pbms`, `g2p_registry_addon`, `g2p_pbms_program_access`,
+`pbms_theme_extension`.
+
+```bash
+EXT=vsss make ext-verify
+```
+
+If adapter DSN missing: `EXT=vsss make ext-pbms-up`.
+
+## D2. Program → Base Registry
+
+1. **PBMS → Programs** → **Add Program**.
+2. Set mnemonic, description, **Base Registry** (`Household`, …) matching the
+   SR/adapter mnemonic.
+3. Save. **Base Registry** is create-only — wrong choice means a new program.
+
+## D3. Eligibility (and entitlement) domains
+
+**Eligibility Rules** → **Add Eligibility Rule**:
+
+- **Target Registry** = program Base Registry
+- **Set Operator**: first `NONE`; later `INTERSECT` / `UNION` / `EXCEPT`
+- **Domain** examples:
+
+```text
+[('size_total', '>=', 3)]
+```
+
+```text
+['&', ('record_status', '=', 'active'), ('size_total', '>=', 1)]
+```
+
+`[]` = everyone the adapter can see. New filter columns need Part A2 + PBMS
+model/adapter updates.
+
+Same pattern on **Entitlement Rules** and disbursement **Priority Rules**.
+
+## D4. Benefit codes and enrolment workflow
+
+- **Program Benefit Codes** — at least one before disbursement computation is
+  useful.
+- **Enrolment Workflow** → **Add New Stage** if you need approval stages.
+
+## D5. Generate enrolment list
+
+1. **PBMS → Enrolment Cycles**.
+2. Program row → **Create New Cycle** → **Create**.
+3. **View** cycle → **Create New Enrolment List** → optional **Brief** →
+   **Create**.
+4. Wait for Resolution complete → **View Beneficiary List**.
+
+Disbursement: after enrolment list approved → **Disbursement Cycles** →
+**Create New Cycle** → **Create New Disbursement List** → Resolution then
+Computation.
+
+## D6. Browse SR rows in PBMS
+
+Register menus from `g2p_registry_addon` (e.g. **Register Household**) —
+read-only check that adapter data exists before debugging empty lists.
 
 ---
 
 # Checklist
 
-**SR**
+**New register / new stored column (code)**
 
-- [ ] ORM model + enum
-- [ ] Alembic migration
-- [ ] `g2p_register_schemas.sql`
-- [ ] `g2p_register_sections.sql` (subject section, `is_list = false`)
-- [ ] `g2p_register_definitions.sql` (new register only)
-- [ ] register UI tabs + tab sections
-- [ ] intake form definition + UI tabs + tab sections
-- [ ] AWE policy configuration (new register only)
-- [ ] inbound: semantic pattern, `incoming_templates` row, `.j2`, document row
-- [ ] outbound template, if published
-- [ ] enricher service, if inbound
-- [ ] score definition, if scored
+- [ ] ORM model (+ enum) and Alembic migration
+- [ ] `g2p_register_definitions` / schemas / sections / UI + intake SQL
+- [ ] AWE policy
+- [ ] If PBMS: `G2PRegistryType`, computations, Odoo model, adapter DSN
+- [ ] `EXT=vsss make ext-verify` green
+
+**Staff UI polish (existing register only)**
+
+- [ ] Section Builder bound to existing paths; tabs / intake attached
+- [ ] Widget validation + filter/search/dedup schemas as needed
+
+**Connector**
+
+- [ ] Data model UPPER CASE + response template
+- [ ] Key paths, semantic pattern(s), `.j2` + Templates row (JSON-LD off for ODK)
+- [ ] Pipeline on :5173; Mapper blank; Poll → SUCCESS; intake submissions visible
 
 **PBMS**
 
-- [ ] `G2PRegistryType` in both files, matching the SR mnemonic
-- [ ] `computations/<register>.py` + `_summary.py` + `registers.py`
-- [ ] `values.yaml`
-- [ ] `questions.own.yaml`
-- [ ] Odoo model in `g2p_registry_addon`
-
-**Verify**
-
-- [ ] `EXT=vsss make ext-verify` is green
-- [ ] a record travels end to end: `EXT=vsss make ext-odk-pipeline` then check
-      the intake submission count
+- [ ] Base Registry matches wired mnemonic
+- [ ] Eligibility domains use adapter field names
+- [ ] Benefit codes + workflow stages as needed
+- [ ] Enrolment Cycle → Create New Enrolment List → complete

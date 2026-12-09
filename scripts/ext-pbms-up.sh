@@ -11,7 +11,7 @@
 # Env:
 #   SKIP_SR_CHECK=1   start PBMS even when the SR is down (adapters will error)
 #   PBMS_REGISTRY_CONNECTOR=db|dci   how PBMS reads the registry (default db)
-#   PBMS_ODOO_INIT_MODULES=...       Odoo apps to install (default base,queue_job,g2p_pbms)
+#   PBMS_ODOO_INIT_MODULES=...       Odoo apps to install (see default below)
 #   PBMS_WITH_SPAR / PBMS_WITH_BRIDGE  left false here; disbursement is a later step
 set -euo pipefail
 
@@ -111,7 +111,15 @@ make install-odoo
 make install-pbms-bg-tasks
 
 echo "==> Bootstrapping the Odoo database with the PBMS apps ..."
-export PBMS_ODOO_INIT_MODULES="${PBMS_ODOO_INIT_MODULES:-base,queue_job,g2p_pbms}"
+# Gen2 PBMS stack (not OpenSPP spp_*):
+#   g2p_pbms            — programs, enrollment/disbursement cycles, cash + in-kind
+#                         benefit types (CASH_DIGITAL / CASH_PHYSICAL / COMMODITY / …)
+#   g2p_registry_addon  — SR register models PBMS staff see
+#   g2p_pbms_program_access — program-scoped access rules
+#   pbms_theme_extension — PBMS Theme (login + backend chrome)
+# Do NOT pull spp_programs / spp_entitlement_* — those need OpenSPP
+# g2p_registry_base / g2p_programs, which are not in this workspace.
+export PBMS_ODOO_INIT_MODULES="${PBMS_ODOO_INIT_MODULES:-base,queue_job,website,auth_signup,g2p_documents,g2p_registry_type_addon,g2p_pbms,g2p_registry_addon,g2p_pbms_program_access,pbms_theme_extension}"
 make pbms-init
 
 # make pbms-init returns as soon as ir_module_module exists, which happens long
@@ -121,18 +129,25 @@ make pbms-init
 # shellcheck disable=SC1091
 source "${ROOT_DIR}/scripts/lib/pbms-odoo.sh"
 pbms_odoo_load_env
+need_install=()
 for module in ${PBMS_ODOO_INIT_MODULES//,/ }; do
   state="$(PGPASSWORD="${PBMS_DB_PASSWORD}" psql -h "${POSTGRES_HOST}" -p "${POSTGRES_PORT}" \
     -U "${PBMS_DB_USER}" -d "${PBMS_DB_NAME}" \
     -tAc "SELECT state FROM ir_module_module WHERE name = '${module}'" 2>/dev/null || true)"
   if [[ "${state}" != "installed" ]]; then
-    echo "  ${module} is '${state:-missing}' — installing ${PBMS_ODOO_INIT_MODULES} ..."
-    "$(pbms_odoo_python_bin)" "${ODOO_PATH}/odoo-bin" -c "${PBMS_ODOO_CONF}" \
-      -d "${PBMS_DB_NAME}" -i "${PBMS_ODOO_INIT_MODULES}" --stop-after-init --without-demo=all
-    break
+    echo "  ${module} is '${state:-missing}'"
+    need_install+=("${module}")
+  else
+    echo "  ${module}: installed"
   fi
-  echo "  ${module}: installed"
 done
+if [[ ${#need_install[@]} -gt 0 ]]; then
+  install_csv="$(IFS=,; echo "${need_install[*]}")"
+  echo "  installing: ${install_csv} ..."
+  "$(pbms_odoo_python_bin)" "${ODOO_PATH}/odoo-bin" -c "${PBMS_ODOO_CONF}" \
+    -d "${PBMS_DB_NAME}" -i "${install_csv}" \
+    --stop-after-init --without-demo=all
+fi
 
 make init-pbms-bg-tasks
 

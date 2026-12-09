@@ -35,6 +35,7 @@ for piece in $PIECES; do
       stop "pbms-celery-worker"      "bg_task_worker_queue"
       ;;
     connector)
+      stop "ext-connector-ui"     "registry-connector/ui" "vite"
       stop "ext-connector-api"    "openg2p_connector_service.main"
       stop "ext-connector-worker" "openg2p_connector_service.worker worker"
       stop "ext-connector-beat"   "openg2p_connector_service.worker beat"

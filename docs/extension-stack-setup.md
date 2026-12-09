@@ -1,12 +1,15 @@
 # Running an extension's full stack locally
 
+Step-by-step for the **whole stack** and for **each piece** (flags, URLs,
+stop/restart): [extension-stack-runbook.md](extension-stack-runbook.md).
+
 One extension, three pieces, each startable on its own:
 
 | Piece | What it is | Command |
 |---|---|---|
 | **Registry (SR)** | staff API, partner API, Celery worker/beat, staff UI, master-data API, Postgres/Redis/MinIO/Keycloak | `EXT=vsss make ext-registry-up` |
-| **PBMS** | Odoo 17 with `g2p_pbms` installed, the PBMS staff API, the bg-task Celery workers, and the registry adapter that reads the SR | `EXT=vsss make ext-pbms-up` |
-| **Connector** | the connector service (API + worker + beat), a mock ODK Central, and a sample ODK pipeline wired into the SR | `EXT=vsss make ext-connector-up` |
+| **PBMS** | Odoo 17 with the Gen2 PBMS apps (`g2p_pbms`, registry addon, program access, theme), the PBMS staff API, Celery workers, and the SR adapter | `EXT=vsss make ext-pbms-up` |
+| **Connector** | the connector service (API + worker + beat), the Vite admin UI on :5173, a mock ODK Central, and a sample ODK pipeline wired into the SR | `EXT=vsss make ext-connector-up` |
 
 All three at once, then a health check:
 
@@ -352,10 +355,18 @@ To apply a change to a running stack without a full reseed, run the SQL file wit
 
 ## Adding a register or a field
 
-SR half and PBMS half must move together. Step-by-step for both sides (ORM,
-migration, schemas, sections, intake, inbound templates, PBMS adapter fields):
+New registers and stored columns are **extension code + metadata SQL** (ORM,
+migration, `meta_data/register-metadata/`), not Staff Portal “Add Register”.
+The how-to also covers UI polish on existing registers, connector pipelines
+(`.j2` + partner ingest), and PBMS list generation:
 
 [adding-a-register-or-field.md](adding-a-register-or-field.md)
+
+### Connector admin UI
+
+`ext-connector-up` starts the Vite SPA on http://127.0.0.1:5173 (API stays on
+`:${CONNECTOR_APP_PORT}`, usually 8070 — opening `/` on the API is not the
+admin UI). Skip with `SKIP_CONNECTOR_UI=1`.
 
 ---
 

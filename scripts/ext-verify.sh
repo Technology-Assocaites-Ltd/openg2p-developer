@@ -126,16 +126,27 @@ RegistryConnection.parse('${EXT_PBMS_REGISTER}', '${conn}', '${dsn}')
     bad "bgtask schema  beneficiary_list_details is missing from ${PBMS_BGTASK_DB_NAME:-bgtaskdb}"
   fi
 
+  # Gen2 PBMS required apps (cash/in-kind live inside g2p_pbms benefit types).
+  required_modules=(
+    g2p_pbms
+    g2p_registry_addon
+    g2p_pbms_program_access
+    pbms_theme_extension
+  )
   modules="$(PGPASSWORD="${PBMS_DB_PASSWORD:-pbmspass}" psql \
     -h "${POSTGRES_HOST}" -p "${POSTGRES_PORT}" -U "${PBMS_DB_USER:-pbmsuser}" \
     -d "${PBMS_DB_NAME:-pbmsdb}" -tAc \
-    "SELECT string_agg(name || '=' || state, ' ') FROM ir_module_module
-      WHERE name IN ('base','queue_job','g2p_pbms','g2p_registry_addon')" 2>/dev/null)"
+    "SELECT string_agg(name || '=' || state, ' ' ORDER BY name) FROM ir_module_module
+      WHERE name IN ('base','queue_job','g2p_pbms','g2p_registry_addon','g2p_pbms_program_access','pbms_theme_extension','g2p_registry_type_addon')" 2>/dev/null)"
   if [[ -n "$modules" ]]; then
-    if [[ "$modules" == *"g2p_pbms=installed"* ]]; then
+    missing=()
+    for m in "${required_modules[@]}"; do
+      [[ "$modules" == *"${m}=installed"* ]] || missing+=("$m")
+    done
+    if [[ ${#missing[@]} -eq 0 ]]; then
       ok "Odoo modules   ${modules}"
     else
-      bad "Odoo modules   g2p_pbms is not installed (${modules})"
+      bad "Odoo modules   not installed: ${missing[*]} (${modules})"
     fi
   else
     skip "Odoo modules   could not read ir_module_module"
@@ -151,6 +162,13 @@ fi
 section "Connector and the ODK pipeline"
 if ext_stack_http_ok "http://127.0.0.1:${EXT_CONNECTOR_PORT}/health" 200; then
   ok "connector API  :${EXT_CONNECTOR_PORT}"
+
+  CONNECTOR_UI_PORT="${CONNECTOR_UI_PORT:-5173}"
+  if ext_stack_http_ok "http://127.0.0.1:${CONNECTOR_UI_PORT}/" 200; then
+    ok "connector UI   :${CONNECTOR_UI_PORT} (Vite admin SPA)"
+  else
+    bad "connector UI   :${CONNECTOR_UI_PORT} not answering — EXT=${EXT_TOKEN} make ext-connector-up (API / is not the SPA)"
+  fi
 
   pgrep -f "openg2p_connector_service.worker worker" >/dev/null \
     && ok "celery worker  running" || bad "celery worker  not running"
