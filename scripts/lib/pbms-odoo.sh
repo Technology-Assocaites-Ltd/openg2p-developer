@@ -1,21 +1,40 @@
 #!/usr/bin/env bash
 # Shared helpers for native PBMS Odoo (init + run).
+# Paths are always rooted at this repo (PBMS_DEV_ROOT), never at the caller's
+# cwd, so the same script works from any machine and any working directory.
 
 pbms_odoo_load_env() {
   PBMS_DEV_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-  cd "$PBMS_DEV_ROOT"
 
-  if [[ -f .env ]]; then
+  if [[ -f "${PBMS_DEV_ROOT}/.env" ]]; then
+    set -a
     # shellcheck disable=SC1091
-    source .env
+    source "${PBMS_DEV_ROOT}/.env"
+    set +a
   fi
 
+  # Relative workspace paths are relative to the developer repo, not cwd.
   OPENG2P_WORKSPACE="${OPENG2P_WORKSPACE:-../openg2p-workspace}"
-  OPENG2P_WORKSPACE="$(cd "$PBMS_DEV_ROOT" && cd "$OPENG2P_WORKSPACE" && pwd)"
+  if [[ "$OPENG2P_WORKSPACE" != /* ]]; then
+    OPENG2P_WORKSPACE="$(cd "${PBMS_DEV_ROOT}/${OPENG2P_WORKSPACE}" && pwd)"
+  else
+    OPENG2P_WORKSPACE="$(cd "$OPENG2P_WORKSPACE" && pwd)"
+  fi
+
   ODOO_PATH="${ODOO_PATH:-${OPENG2P_WORKSPACE}/odoo17}"
-  ODOO_PATH="$(cd "$PBMS_DEV_ROOT" && cd "$ODOO_PATH" && pwd)"
+  if [[ "$ODOO_PATH" != /* ]]; then
+    ODOO_PATH="$(cd "${PBMS_DEV_ROOT}/${ODOO_PATH}" && pwd)"
+  else
+    ODOO_PATH="$(cd "$ODOO_PATH" && pwd)"
+  fi
+
   PBMS_PATH="${PBMS_PATH:-${OPENG2P_WORKSPACE}/pbms}"
-  PBMS_PATH="$(cd "$PBMS_DEV_ROOT" && cd "$PBMS_PATH" && pwd)"
+  if [[ "$PBMS_PATH" != /* ]]; then
+    PBMS_PATH="$(cd "${PBMS_DEV_ROOT}/${PBMS_PATH}" && pwd)"
+  else
+    PBMS_PATH="$(cd "$PBMS_PATH" && pwd)"
+  fi
+
   PBMS_ODOO_CONF="${PBMS_DEV_ROOT}/generated/odoo/pbms-odoo.conf"
   PBMS_DB_NAME="${PBMS_DB_NAME:-pbmsdb}"
   PBMS_DB_USER="${PBMS_DB_USER:-pbmsuser}"
@@ -76,6 +95,7 @@ pbms_odoo_reconcile_python_deps() {
   # 1.3.0 patches pydantic._internal._generate_schema.get_type_ref, which
   # pydantic 2.11 removed. Leave the venv on the last series that still has it,
   # and drop the broken 1.3.0 .pth so every later pip/python invoke stays clean.
+  local site
   site="$(python -c 'import site; print(site.getsitepackages()[0])')"
   rm -f "${site}/extendable_pydantic_patcher.pth"
   pip install 'pydantic>=2.10.6,<2.11' 'extendable-pydantic>=1.3.2'

@@ -2,16 +2,22 @@
 # Paths and helpers for native G2P Bridge (partner API + Celery + example bank).
 
 bridge_load_env() {
+  # Rooted at this repo — never depends on the caller's cwd.
   BRIDGE_DEV_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-  cd "$BRIDGE_DEV_ROOT"
 
-  if [[ -f .env ]]; then
+  if [[ -f "${BRIDGE_DEV_ROOT}/.env" ]]; then
+    set -a
     # shellcheck disable=SC1091
-    source .env
+    source "${BRIDGE_DEV_ROOT}/.env"
+    set +a
   fi
 
   OPENG2P_WORKSPACE="${OPENG2P_WORKSPACE:-../openg2p-workspace}"
-  OPENG2P_WORKSPACE="$(cd "$BRIDGE_DEV_ROOT" && cd "$OPENG2P_WORKSPACE" && pwd)"
+  if [[ "$OPENG2P_WORKSPACE" != /* ]]; then
+    OPENG2P_WORKSPACE="$(cd "${BRIDGE_DEV_ROOT}/${OPENG2P_WORKSPACE}" && pwd)"
+  else
+    OPENG2P_WORKSPACE="$(cd "$OPENG2P_WORKSPACE" && pwd)"
+  fi
   BRIDGE_ROOT="${OPENG2P_WORKSPACE}/g2p-bridge"
   GENERATED_DIR="${BRIDGE_DEV_ROOT}/generated/bridge"
 

@@ -92,37 +92,59 @@ run_service_assert_single() {
   return 0
 }
 
+# Resolve a path to absolute form.
+# Absolute paths are normalised with cd/pwd. Relative paths are resolved
+# against $2 when given, otherwise against the caller's cwd. Works from any
+# machine and any working directory — no hard-coded home paths.
+run_service_abspath() {
+  local path="${1:-}"
+  local base="${2:-}"
+  local dir base_abs
+
+  if [[ -z "$path" ]]; then
+    return 1
+  fi
+  if [[ "$path" != /* ]]; then
+    if [[ -n "$base" ]]; then
+      base_abs="$(cd "$base" && pwd)" || return 1
+      path="${base_abs}/${path}"
+    fi
+  fi
+  dir="$(dirname "$path")"
+  dir="$(cd "$dir" && pwd)" || return 1
+  echo "${dir}/$(basename "$path")"
+}
+
 run_service() {
   local name="$1"
   local dir="$2"
   local env_file="$3"
   shift 3
 
+  # Missing service dir stays a soft skip — some stacks optionally omit AWE,
+  # SPAR, etc. A missing env file is always a hard error (see below).
   if [[ ! -d "$dir" ]]; then
     echo "Skipping ${name}: directory not found (${dir})" >&2
     return 0
   fi
-  dir="$(cd "$dir" && pwd)"
+  dir="$(cd "$dir" && pwd)" || return 1
 
   # The generated launcher does `cd "$dir" && source "$env_file"`. A relative
   # env path (".env", "generated/foo.env") would then be looked up under the
-  # service dir, which breaks on every machine. Resolve against the caller's
-  # cwd once, store an absolute path, and refuse to start if it is missing.
+  # service dir and break on every other machine. Callers should pass an
+  # absolute path (e.g. "${ROOT_DIR}/.env"); relative paths are resolved
+  # against the caller's cwd as a convenience, then stored absolute.
   if [[ -z "$env_file" ]]; then
-    echo "Skipping ${name}: env file path is empty" >&2
-    return 0
+    echo "ERROR: ${name}: env file path is empty" >&2
+    return 1
   fi
-  if [[ "$env_file" != /* ]]; then
-    local env_dir
-    env_dir="$(cd "$(dirname "$env_file")" && pwd)" || {
-      echo "Skipping ${name}: cannot resolve env file directory (${env_file})" >&2
-      return 0
-    }
-    env_file="${env_dir}/$(basename "$env_file")"
+  if ! env_file="$(run_service_abspath "$env_file")"; then
+    echo "ERROR: ${name}: cannot resolve env file (${3})" >&2
+    return 1
   fi
   if [[ ! -f "$env_file" ]]; then
-    echo "Skipping ${name}: env file not found (${env_file})" >&2
-    return 0
+    echo "ERROR: ${name}: env file not found (${env_file})" >&2
+    return 1
   fi
 
   local venv_python=""

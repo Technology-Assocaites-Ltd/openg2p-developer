@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
 # Resolve OPENG2P_WORKSPACE to a normalized absolute directory path.
+# Must be sourced from bash (Makefile targets already use `bash scripts/...`).
+# Paths are always relative to this repo, never to the caller's cwd.
+
+if [[ -z "${BASH_VERSION:-}" ]]; then
+  echo "scripts/lib/workspace-path.sh must be sourced from bash, not ${0}" >&2
+  return 1 2>/dev/null || exit 1
+fi
 
 workspace_root_dir() {
   echo "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

@@ -2,18 +2,28 @@
 # Paths and helpers for native PBMS background tasks (staff API + Celery).
 
 pbms_bg_tasks_load_env() {
+  # Rooted at this repo — never depends on the caller's cwd.
   PBMS_DEV_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-  cd "$PBMS_DEV_ROOT"
 
-  if [[ -f .env ]]; then
+  if [[ -f "${PBMS_DEV_ROOT}/.env" ]]; then
+    set -a
     # shellcheck disable=SC1091
-    source .env
+    source "${PBMS_DEV_ROOT}/.env"
+    set +a
   fi
 
   OPENG2P_WORKSPACE="${OPENG2P_WORKSPACE:-../openg2p-workspace}"
-  OPENG2P_WORKSPACE="$(cd "$PBMS_DEV_ROOT" && cd "$OPENG2P_WORKSPACE" && pwd)"
+  if [[ "$OPENG2P_WORKSPACE" != /* ]]; then
+    OPENG2P_WORKSPACE="$(cd "${PBMS_DEV_ROOT}/${OPENG2P_WORKSPACE}" && pwd)"
+  else
+    OPENG2P_WORKSPACE="$(cd "$OPENG2P_WORKSPACE" && pwd)"
+  fi
   PBMS_PATH="${PBMS_PATH:-${OPENG2P_WORKSPACE}/pbms}"
-  PBMS_PATH="$(cd "$PBMS_DEV_ROOT" && cd "$PBMS_PATH" && pwd)"
+  if [[ "$PBMS_PATH" != /* ]]; then
+    PBMS_PATH="$(cd "${PBMS_DEV_ROOT}/${PBMS_PATH}" && pwd)"
+  else
+    PBMS_PATH="$(cd "$PBMS_PATH" && pwd)"
+  fi
   GENERATED_DIR="${PBMS_DEV_ROOT}/generated/pbms"
 
   PBMS_DB_NAME="${PBMS_DB_NAME:-pbmsdb}"

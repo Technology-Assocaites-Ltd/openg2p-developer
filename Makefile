@@ -27,7 +27,7 @@ COMPOSE_PROFILES := --profile infra --profile with-redis --profile commons --pro
 	up-infra up-pbms up-farmer-registry up-nsr-registry up-vsss-registry up-farmer-registry-seed up-nsr-registry-seed up-vsss-registry-seed up-bridge up-spar up-full \
 	docker-farmer-up docker-nsr-up docker-vsss-up docker-vsss-build vsss-pbms-connector-up vsss-connector-up docker-registry-up docker-registry-init \
 	docker-farmer-continue docker-nsr-continue docker-vsss-continue docker-down docker-all-up docker-clean \
-	ext-up ext-registry-up ext-pbms-up ext-connector-up ext-odk-mock-up ext-odk-pipeline ext-verify ext-down
+	ext-up ext-registry-up ext-pbms-up ext-connector-up ext-odk-mock-up ext-odk-pipeline ext-verify ext-down ext-selftest
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*##' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-24s\033[0m %s\n", $$1, $$2}'
@@ -297,6 +297,9 @@ ext-verify: ## Read-only health + data-flow check across SR, PBMS and connector 
 
 ext-down: ## Stop the native PBMS / connector / ODK-mock processes (SR untouched)
 	@bash scripts/ext-down.sh
+
+ext-selftest: ## Portable checks for run_service / path helpers (safe from any cwd)
+	@bash scripts/lib/run-service-selftest.sh
 
 docker-vsss-build: ## Build local VSSS Docker images (staff/partner/celery/db-seed)
 	@bash scripts/docker-vsss-build.sh

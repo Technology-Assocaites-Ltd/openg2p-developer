@@ -2,16 +2,22 @@
 # Paths and helpers for native SPAR (mapper + bene portal APIs).
 
 spar_load_env() {
+  # Rooted at this repo — never depends on the caller's cwd.
   SPAR_DEV_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-  cd "$SPAR_DEV_ROOT"
 
-  if [[ -f .env ]]; then
+  if [[ -f "${SPAR_DEV_ROOT}/.env" ]]; then
+    set -a
     # shellcheck disable=SC1091
-    source .env
+    source "${SPAR_DEV_ROOT}/.env"
+    set +a
   fi
 
   OPENG2P_WORKSPACE="${OPENG2P_WORKSPACE:-../openg2p-workspace}"
-  OPENG2P_WORKSPACE="$(cd "$SPAR_DEV_ROOT" && cd "$OPENG2P_WORKSPACE" && pwd)"
+  if [[ "$OPENG2P_WORKSPACE" != /* ]]; then
+    OPENG2P_WORKSPACE="$(cd "${SPAR_DEV_ROOT}/${OPENG2P_WORKSPACE}" && pwd)"
+  else
+    OPENG2P_WORKSPACE="$(cd "$OPENG2P_WORKSPACE" && pwd)"
+  fi
   SPAR_ROOT="${OPENG2P_WORKSPACE}/spar"
   GENERATED_DIR="${SPAR_DEV_ROOT}/generated/spar"
 
