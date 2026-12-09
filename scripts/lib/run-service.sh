@@ -107,6 +107,11 @@ run_service() {
   local venv_python=""
   if [[ -x "${dir}/venv/bin/python" ]]; then
     venv_python="${dir}/venv/bin/python"
+  elif [[ "${RUN_SERVICE_NO_VENV:-0}" == "1" ]]; then
+    # Opt-out for services that need no dependencies, e.g. the stdlib-only
+    # mock ODK Central (scripts/lib/odk_mock_central.py). Without this the
+    # check below refuses to start anything whose command mentions python.
+    :
   elif [[ "$*" == *python* ]] || [[ "$*" == *celery* ]] || [[ "$*" == *uvicorn* ]]; then
     echo "Skipping ${name}: Python venv missing in ${dir}." >&2
     return 0

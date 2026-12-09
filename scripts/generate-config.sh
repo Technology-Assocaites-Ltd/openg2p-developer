@@ -177,19 +177,50 @@ render "${ROOT_DIR}/templates/pbms-odoo.conf.tpl" "${GENERATED_DIR}/odoo/pbms-od
   "{{PBMS_HTTP_PORT}}" "${PBMS_HTTP_PORT}"
 
 case "${PBMS_REGISTRY_VARIANT}" in
-  farmer-registry) PBMS_REGISTRY_DB_NAME="farmer_registry_db" ;;
-  national-social-registry) PBMS_REGISTRY_DB_NAME="nsr_registry_db" ;;
-  village-social-security-registry) PBMS_REGISTRY_DB_NAME="vsss_registry_db" ;;
+  farmer-registry)
+    PBMS_REGISTRY_DB_NAME="farmer_registry_db"
+    PBMS_REGISTER="${PBMS_REGISTER:-farmer}"
+    ;;
+  national-social-registry)
+    PBMS_REGISTRY_DB_NAME="nsr_registry_db"
+    PBMS_REGISTER="${PBMS_REGISTER:-household}"
+    ;;
+  village-social-security-registry)
+    PBMS_REGISTRY_DB_NAME="vsss_registry_db"
+    PBMS_REGISTER="${PBMS_REGISTER:-household}"
+    ;;
   *)
     # shellcheck disable=SC1091
     source "${ROOT_DIR}/scripts/lib/extension-manifest.sh"
     if extension_manifest_load "${PBMS_REGISTRY_VARIANT}" 2>/dev/null; then
       PBMS_REGISTRY_DB_NAME="${EXTENSION_REGISTRY_DB}"
+      PBMS_REGISTER="${PBMS_REGISTER:-${EXTENSION_PBMS_REGISTER:-household}}"
     else
       PBMS_REGISTRY_DB_NAME="farmer_registry_db"
+      PBMS_REGISTER="${PBMS_REGISTER:-farmer}"
     fi
     ;;
 esac
+
+# pbms-connectors' registry adapters read one pair of variables per register:
+#   REGISTRY_ADAPTERS_<REGISTER>_CONNECTOR         db | dci
+#   REGISTRY_ADAPTERS_<REGISTER>_CONNECTION_STRING a URL
+# With no connection string the adapter raises RegistryConnectionError and every
+# PBMS task on that register fails, so the DSN is built here rather than left to
+# the operator. The password is percent-encoded: urlsplit() would otherwise choke
+# on '@' or '/' in it.
+PBMS_REGISTER_UPPER="$(printf '%s' "${PBMS_REGISTER}" | tr '[:lower:]-' '[:upper:]_')"
+PBMS_REGISTRY_CONNECTOR="${PBMS_REGISTRY_CONNECTOR:-db}"
+if [[ -n "${PBMS_REGISTRY_CONNECTION_STRING:-}" ]]; then
+  PBMS_REGISTRY_DSN="${PBMS_REGISTRY_CONNECTION_STRING}"
+elif [[ "${PBMS_REGISTRY_CONNECTOR}" == "dci" ]]; then
+  PBMS_REGISTRY_DSN="http://${POSTGRES_HOST}:${PBMS_REGISTRY_PARTNER_API_PORT:-8022}/dci/registry/sync/search?reg_type=Household&reg_record_type=Household"
+else
+  PBMS_REGISTRY_DSN="$(
+    python3 -c 'import sys,urllib.parse as u; print("postgresql://%s:%s@%s:%s/%s" % (u.quote(sys.argv[1], safe=""), u.quote(sys.argv[2], safe=""), sys.argv[3], sys.argv[4], sys.argv[5]))' \
+      "${POSTGRES_SUPERUSER:-postgres}" "${POSTGRES_PASSWORD}" "${POSTGRES_HOST}" "${POSTGRES_PORT}" "${PBMS_REGISTRY_DB_NAME}"
+  )"
+fi
 
 PBMS_SIGNING_KEY_PATH="${PBMS_SIGNING_KEY_PATH:-${OPENG2P_WORKSPACE}/g2p-bridge/test/keys/test-partner.p12}"
 PBMS_SIGNING_KEY_PASSWORD="${PBMS_SIGNING_KEY_PASSWORD:-testpartner}"
@@ -210,6 +241,10 @@ pbms_common=(
   "{{G2P_BRIDGE_API_PORT}}" "${G2P_BRIDGE_API_PORT}"
   "{{PBMS_SIGNING_KEY_PATH}}" "${PBMS_SIGNING_KEY_PATH}"
   "{{PBMS_SIGNING_KEY_PASSWORD}}" "${PBMS_SIGNING_KEY_PASSWORD}"
+  "{{PBMS_REGISTER}}" "${PBMS_REGISTER}"
+  "{{PBMS_REGISTER_UPPER}}" "${PBMS_REGISTER_UPPER}"
+  "{{PBMS_REGISTRY_CONNECTOR}}" "${PBMS_REGISTRY_CONNECTOR}"
+  "{{PBMS_REGISTRY_DSN}}" "${PBMS_REGISTRY_DSN}"
 )
 
 render "${ROOT_DIR}/templates/pbms-staff-portal-api.env.tpl" \

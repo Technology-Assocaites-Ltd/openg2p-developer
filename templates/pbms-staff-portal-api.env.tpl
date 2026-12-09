@@ -21,3 +21,9 @@ STAFF_PORTAL_API_DB_DBNAME_SR="{{PBMS_REGISTRY_DB_NAME}}"
 STAFF_PORTAL_API_AUTH_ENABLED="false"
 STAFF_PORTAL_API_OPENAPI_ROOT_PATH="/"
 STAFF_PORTAL_API_CORS_ALLOW_ORIGINS='["*"]'
+
+# --- Registry adapters (pbms-connectors) -----------------------------------
+# The staff portal API resolves the same register connections as the Celery
+# workers; see templates/pbms-celery-workers.env.tpl for the contract.
+REGISTRY_ADAPTERS_{{PBMS_REGISTER_UPPER}}_CONNECTOR="{{PBMS_REGISTRY_CONNECTOR}}"
+REGISTRY_ADAPTERS_{{PBMS_REGISTER_UPPER}}_CONNECTION_STRING="{{PBMS_REGISTRY_DSN}}"

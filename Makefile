@@ -26,7 +26,8 @@ COMPOSE_PROFILES := --profile infra --profile with-redis --profile commons --pro
 	extension-package extension-setup extension-run extension-init extension-migrate extension-seed clone-profiles \
 	up-infra up-pbms up-farmer-registry up-nsr-registry up-vsss-registry up-farmer-registry-seed up-nsr-registry-seed up-vsss-registry-seed up-bridge up-spar up-full \
 	docker-farmer-up docker-nsr-up docker-vsss-up docker-vsss-build vsss-pbms-connector-up vsss-connector-up docker-registry-up docker-registry-init \
-	docker-farmer-continue docker-nsr-continue docker-vsss-continue docker-down docker-all-up docker-clean
+	docker-farmer-continue docker-nsr-continue docker-vsss-continue docker-down docker-all-up docker-clean \
+	ext-up ext-registry-up ext-pbms-up ext-connector-up ext-odk-mock-up ext-odk-pipeline ext-verify ext-down
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*##' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-24s\033[0m %s\n", $$1, $$2}'
@@ -264,6 +265,38 @@ vsss-pbms-connector-up: ## First time: PBMS + connector against the running Dock
 
 vsss-connector-up: ## Retry the registry connector only. Does not reinstall PBMS or Odoo
 	@bash scripts/vsss-connector-up.sh
+
+# ---------------------------------------------------------------------------
+# Generic per-extension stack. Set EXT to an extension slug or its short token
+# (EXT=vsss, EXT=village-social-security-registry, EXT=farmer, EXT=nsr, or a
+# custom extension bootstrapped with `make extension-package`).
+#
+# The three pieces are independent: run only the one you need. Each checks its
+# prerequisites and leaves an already-healthy piece alone.
+# ---------------------------------------------------------------------------
+ext-up: ## All three pieces for one extension + verify (EXT=vsss)
+	@bash scripts/ext-up.sh
+
+ext-registry-up: ## Registry (SR) only (EXT=vsss; FORCE_RECREATE=1 to rebuild)
+	@bash scripts/ext-registry-up.sh
+
+ext-pbms-up: ## PBMS only, with the Odoo apps installed, against a running SR (EXT=vsss)
+	@bash scripts/ext-pbms-up.sh
+
+ext-connector-up: ## Connector only + sample ODK pipeline (EXT=vsss; WITH_ODK_SAMPLE=0 to skip)
+	@bash scripts/ext-connector-up.sh
+
+ext-odk-mock-up: ## Local stand-in for ODK Central serving a sample form (EXT=vsss)
+	@bash scripts/ext-odk-mock-up.sh
+
+ext-odk-pipeline: ## Create/refresh the sample ODK pipeline and poll it once (EXT=vsss)
+	@bash scripts/ext-odk-pipeline.sh
+
+ext-verify: ## Read-only health + data-flow check across SR, PBMS and connector (EXT=vsss)
+	@bash scripts/ext-verify.sh
+
+ext-down: ## Stop the native PBMS / connector / ODK-mock processes (SR untouched)
+	@bash scripts/ext-down.sh
 
 docker-vsss-build: ## Build local VSSS Docker images (staff/partner/celery/db-seed)
 	@bash scripts/docker-vsss-build.sh

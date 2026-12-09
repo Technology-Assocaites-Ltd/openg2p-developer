@@ -74,13 +74,19 @@ pbms_odoo_reconcile_python_deps() {
   pip install -r "${ODOO_PATH}/requirements.txt"
   # community-addons pin pydantic>=2.0.0 and extendable-pydantic<=1.3.0.
   # 1.3.0 patches pydantic._internal._generate_schema.get_type_ref, which
-  # pydantic 2.11 removed. Leave the venv on the last series that still has it.
-  pip install 'pydantic>=2.10.6,<2.11'
+  # pydantic 2.11 removed. Leave the venv on the last series that still has it,
+  # and drop the broken 1.3.0 .pth so every later pip/python invoke stays clean.
+  site="$(python -c 'import site; print(site.getsitepackages()[0])')"
+  rm -f "${site}/extendable_pydantic_patcher.pth"
+  pip install 'pydantic>=2.10.6,<2.11' 'extendable-pydantic>=1.3.2'
   # g2p_pbms imports openg2p_g2p_bridge_models, which pulls SQLAlchemy.
-  # 2.0.20 crashes on Python 3.13 (TypingOnly). Install a 3.13-safe release
-  # after the addon requirements, which pin the older one.
-  pip install 'sqlalchemy==2.0.20'
-  pip install "extendable-pydantic>=1.3.2"
+  # 2.0.20 crashes on Python 3.13 (TypingOnly). Prefer a 3.13-safe release;
+  # keep the old pin only on <3.13 so existing envs stay unchanged.
+  if python -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 13) else 1)'; then
+    pip install 'SQLAlchemy>=2.0.41,<2.1'
+  else
+    pip install 'sqlalchemy==2.0.20'
+  fi
 }
 
 pbms_odoo_install_python_deps() {

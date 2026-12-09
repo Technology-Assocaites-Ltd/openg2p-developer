@@ -39,3 +39,15 @@ BG_TASK_CELERY_WORKERS_KEYMANAGER_AUTH_URL=""
 BG_TASK_CELERY_WORKERS_CRYPTO_BACKEND="local"
 BG_TASK_CELERY_WORKERS_CRYPTO_SIGNING_KEY_PATH="{{PBMS_SIGNING_KEY_PATH}}"
 BG_TASK_CELERY_WORKERS_CRYPTO_SIGNING_KEY_PASSWORD="{{PBMS_SIGNING_KEY_PASSWORD}}"
+
+# --- Registry adapters (pbms-connectors) -----------------------------------
+# One pair per register. The adapter factory builds RegisterSettings with
+# _env_prefix="registry_adapters_<register>_", so these are plain env vars with
+# no BG_TASK_ prefix. An empty connection string makes every PBMS task on this
+# register fail with RegistryConnectionError, which is why generate-config.sh
+# always fills it in.
+#
+# connector=db  -> read the registry's Postgres directly
+# connector=dci -> call the registry partner API's DCI search endpoint
+REGISTRY_ADAPTERS_{{PBMS_REGISTER_UPPER}}_CONNECTOR="{{PBMS_REGISTRY_CONNECTOR}}"
+REGISTRY_ADAPTERS_{{PBMS_REGISTER_UPPER}}_CONNECTION_STRING="{{PBMS_REGISTRY_DSN}}"

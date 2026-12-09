@@ -111,6 +111,31 @@ render_registry_variant() {
   local out="${GENERATED_DIR}/${variant_dir}/docker"
   mkdir -p "$out"
 
+  # Each variant gets its OWN Redis logical database.
+  #
+  # Every variant's celery-beat container runs `worker --beat -Q celery`, so
+  # with a shared broker db they all consume ONE `celery` queue: each beat
+  # enqueues the same producer task names, and any variant's beat-worker can
+  # pick up a task another variant's beat scheduled. The producers claim rows
+  # (PENDING -> PROCESSING) but only commit after dispatching, so two
+  # concurrent runs both see the same PENDING row and dispatch it twice. The
+  # second worker run then hits
+  #   duplicate key value violates unique constraint "incoming_classified_data_pkey"
+  # and its error path resets classification_status to PENDING, so the row is
+  # re-dispatched on every tick forever while the record itself is already
+  # ingested.
+  #
+  # Separate logical dbs give each variant its own `celery` queue, which is
+  # enough to stop the cross-variant half of this. Keep 0-9 for the other
+  # services (see CONNECTOR_REDIS_DB in .env).
+  local redis_db
+  case "${variant_dir}" in
+    farmer-registry)                  redis_db=10 ;;
+    national-social-registry)         redis_db=11 ;;
+    village-social-security-registry) redis_db=12 ;;
+    *)                                redis_db=13 ;;
+  esac
+
   local common=(
     "{{POSTGRES_PASSWORD}}" "${POSTGRES_PASSWORD}"
     "{{MINIO_ROOT_USER}}" "${MINIO_ROOT_USER}"
@@ -122,6 +147,7 @@ render_registry_variant() {
     "{{REGISTRY_STAFF_API_PORT}}" "${staff_api_port}"
     "{{REGISTRY_UI_PORT}}" "${ui_port}"
     "{{REGISTRY_WORKER_QUEUE}}" "${worker_queue}"
+    "{{REGISTRY_REDIS_DB}}" "${redis_db}"
     "{{REGISTRY_KEYCLOAK_CLIENT_ID}}" "${keycloak_client_id}"
     "{{REGISTRY_UI_APP_MNEMONIC}}" "${ui_app_mnemonic}"
     "{{REGISTRY_AUTH_ENABLED}}" "${auth_enabled}"

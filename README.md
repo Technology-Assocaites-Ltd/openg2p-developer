@@ -75,6 +75,8 @@ Open:
 
 If a line says `FAIL`, the log for that process is under `generated/run/`.
 
+To point that PBMS at the VSSS households and run the enrolment test, follow [docs/vsss-pbms-connect.md](docs/vsss-pbms-connect.md).
+
 ## License
 
 [Mozilla Public License 2.0](LICENSE)
